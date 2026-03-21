@@ -1,0 +1,92 @@
+# Reusable deploy workflow for WPClubManager plugins and themes
+# Lives in: WPClubManager/.github/.github/workflows/deploy.yml
+#
+# Called by each repo's .github/workflows/release.yml via workflow_call.
+# Triggered when a tag matching v*.*.* is pushed.
+# Each repo must have a release.json at root — see docs/DEPLOYMENT.md in wpcm-ops.
+
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      plugin-slug:
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          tools: composer
+
+      - name: Read release config
+        id: config
+        run: |
+          echo "wordpress_org=$(jq -r '.channels.wordpress_org' release.json)" >> $GITHUB_OUTPUT
+          echo "edd=$(jq -r '.channels.edd' release.json)" >> $GITHUB_OUTPUT
+          echo "edd_download_id=$(jq -r '.edd_download_id // empty' release.json)" >> $GITHUB_OUTPUT
+          echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Install PHP dependencies
+        run: |
+          if [ -f composer.json ]; then
+            composer install --no-dev --ignore-platform-reqs
+          fi
+
+      - name: Install Node dependencies
+        run: |
+          if [ -f package.json ]; then
+            yarn install
+          fi
+
+      - name: Build
+        run: |
+          if [ -f Gruntfile.js ]; then
+            npx grunt build
+          fi
+
+      - name: Deploy to WordPress.org
+        if: steps.config.outputs.wordpress_org == 'true'
+        uses: 10up/action-wordpress-plugin-deploy@stable
+        env:
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+          SLUG: ${{ inputs.plugin-slug }}
+          VERSION: ${{ steps.config.outputs.version }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: "release/*.zip"
+          generate_release_notes: true
+
+      - name: Update EDD download on wpclubmanager.com
+        if: steps.config.outputs.edd == 'true'
+        env:
+          EDD_RELEASE_TOKEN: ${{ secrets.EDD_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/${{ inputs.plugin-slug }}.zip"
+          curl -sf -X POST https://wpclubmanager.com/wp-json/wpcm/v1/release \
+            -H "Authorization: Bearer $EDD_RELEASE_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"slug\": \"${{ inputs.plugin-slug }}\",
+              \"version\": \"${{ steps.config.outputs.version }}\",
+              \"download_id\": ${{ steps.config.outputs.edd_download_id }},
+              \"zip_url\": \"${RELEASE_URL}\",
+              \"github_token\": \"${GH_TOKEN}\"
+            }"
