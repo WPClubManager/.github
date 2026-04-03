@@ -49,7 +49,7 @@ jobs:
       - name: Install Node dependencies
         run: |
           if [ -f package.json ]; then
-            yarn install
+            yarn install --ignore-scripts
           fi
 
       - name: Build
