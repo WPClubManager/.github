@@ -56,6 +56,15 @@ jobs:
         run: |
           if [ -f Gruntfile.js ]; then
             npx grunt build
+          else
+            # No Grunt — create zip from .distignore
+            mkdir -p release
+            if [ -f .distignore ]; then
+              rsync -a --exclude-from=.distignore . release/${{ inputs.plugin-slug }}/
+            else
+              rsync -a --exclude='.git' --exclude='node_modules' --exclude='vendor' --exclude='tests' . release/${{ inputs.plugin-slug }}/
+            fi
+            cd release && zip -r ${{ inputs.plugin-slug }}.zip ${{ inputs.plugin-slug }}/ && cd ..
           fi
 
       - name: Deploy to WordPress.org
