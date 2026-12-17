@@ -24,7 +24,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "18"
+          # 20, to match the plugins' CI: @playwright/test needs Node >= 20 and
+          # yarn install fails the deploy on 18 (wp-club-manager v2.4.1).
+          node-version: "20"
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
